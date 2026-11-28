@@ -1,0 +1,39 @@
+# Two client pods that call each Service twice a second and print the result.
+# Watch them with: kubectl logs -f traffic-probe   /   kubectl logs -f traffic-noprobe
+apiVersion: v1
+kind: Pod
+metadata:
+  name: traffic-probe
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: curl
+    image: busybox:1.36
+    env: [ { name: TARGET, value: probe-demo } ]
+    command: ["sh", "-c"]
+    args:
+    - |
+      while true; do
+        out=$(wget -qO- -T 2 http://$TARGET 2>&1) || out="!!! ERROR  $out"
+        echo "$(date +%T)  $out"
+        sleep 0.5
+      done
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: traffic-noprobe
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: curl
+    image: busybox:1.36
+    env: [ { name: TARGET, value: probe-demo-noprobe } ]
+    command: ["sh", "-c"]
+    args:
+    - |
+      while true; do
+        out=$(wget -qO- -T 2 http://$TARGET 2>&1) || out="!!! ERROR  $out"
+        echo "$(date +%T)  $out"
+        sleep 0.5
+      done

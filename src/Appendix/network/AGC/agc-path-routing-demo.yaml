@@ -1,0 +1,163 @@
+# Application Gateway for Containers - path-based routing demo
+# /blue -> blue-svc (blue page), /red -> red-svc (red page), anything else -> 404
+#
+# Reuses the lab resources from the traffic-splitting quickstart:
+#   namespace : test-infra
+#   gateway   : gateway-01 (gatewayClassName azure-alb-external, HTTP listener on :80)
+#
+# Usage:
+#   kubectl apply -f agc-path-routing-demo.yaml
+#   kubectl get httproute color-route -n test-infra -o yaml        # Accepted + Programmed
+#   fqdn=$(kubectl get gateway gateway-01 -n test-infra -o jsonpath='{.status.addresses[0].value}')
+#   curl http://$fqdn/blue      # BLUE service
+#   curl http://$fqdn/red       # RED service
+#   curl -i http://$fqdn/green  # 404 - no matching rule
+#
+# Cleanup:
+#   kubectl delete -f agc-path-routing-demo.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blue-html
+  namespace: test-infra
+data:
+  index.html: |
+    <!DOCTYPE html>
+    <html><head><title>BLUE service</title></head>
+    <body style="margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#1F6FEB;color:#fff;font-family:'Segoe UI',Arial,sans-serif">
+      <h1 style="font-size:72px;margin:0">BLUE</h1>
+      <p style="font-size:24px">Served by blue-svc via Application Gateway for Containers (/blue)</p>
+    </body></html>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: red-html
+  namespace: test-infra
+data:
+  index.html: |
+    <!DOCTYPE html>
+    <html><head><title>RED service</title></head>
+    <body style="margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#D9363E;color:#fff;font-family:'Segoe UI',Arial,sans-serif">
+      <h1 style="font-size:72px;margin:0">RED</h1>
+      <p style="font-size:24px">Served by red-svc via Application Gateway for Containers (/red)</p>
+    </body></html>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blue
+  namespace: test-infra
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: blue
+  template:
+    metadata:
+      labels:
+        app: blue
+    spec:
+      containers:
+      - name: web
+        image: nginx:alpine
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: html
+          mountPath: /usr/share/nginx/html
+      volumes:
+      - name: html
+        configMap:
+          name: blue-html
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: red
+  namespace: test-infra
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: red
+  template:
+    metadata:
+      labels:
+        app: red
+    spec:
+      containers:
+      - name: web
+        image: nginx:alpine
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: html
+          mountPath: /usr/share/nginx/html
+      volumes:
+      - name: html
+        configMap:
+          name: red-html
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blue-svc
+  namespace: test-infra
+spec:
+  selector:
+    app: blue
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: red-svc
+  namespace: test-infra
+spec:
+  selector:
+    app: red
+  ports:
+  - port: 80
+    targetPort: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: color-route
+  namespace: test-infra
+spec:
+  parentRefs:
+  - name: gateway-01
+  rules:
+  # Rule 1: /blue -> blue-svc (prefix rewritten to / so nginx serves index.html)
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /blue
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        path:
+          type: ReplacePrefixMatch
+          replacePrefixMatch: /
+    backendRefs:
+    - name: blue-svc
+      port: 80
+  # Rule 2: /red -> red-svc
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /red
+    filters:
+    - type: URLRewrite
+      urlRewrite:
+        path:
+          type: ReplacePrefixMatch
+          replacePrefixMatch: /
+    backendRefs:
+    - name: red-svc
+      port: 80
